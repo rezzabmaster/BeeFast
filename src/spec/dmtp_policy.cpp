@@ -196,7 +196,7 @@ void DmtpBucketEwma::configure_offload(double exp_cov, bool force_enable, bool f
 }
 
 void DmtpBucketEwma::observe(int r_bucket, double verify_ms, int live_rows) {
-  if (r_bucket < 2 || !std::isfinite(verify_ms) || verify_ms < 0.25 || verify_ms > 2000.0) return;
+  if (r_bucket < 2 || !std::isfinite(verify_ms) || verify_ms < 0.25 || verify_ms > 2000.0 || frozen) return;
   int idx = bucket_index(r_bucket);
   float x = static_cast<float>(verify_ms);
   if (offload_mode && live_rows >= 2) {

@@ -847,6 +847,33 @@ void test_dmtp_policy_host() {
     const int n_nan = choose_dmtp_ext_len(fp, qnan, nt.data(), np.data(), 3, 999);
     check(n_nan == 0, "NaN probabilities safely choose 0 extension tokens");
   }
+  // A frozen cost table must not let past timings move the answer.
+  {
+    auto run = [](bool frozen_table, bool slow_history) -> int {
+      DmtpBucketEwma bucket;
+      bucket.init(6.10f, 6.40f, 6.75f, 8.40f, 12.20f,
+                  false, false, false, false, false, 11.55f);
+      bucket.frozen = frozen_table;
+      const double t4 = slow_history ? 31.6 : 6.8;
+      const double t8 = slow_history ? 49.2 : 7.0;
+      for (int i = 0; i < 40; ++i) {
+        bucket.observe(4, t4);
+        bucket.observe(8, t8);
+      }
+      DmtpBucketCostParams p;
+      bucket.fill_params(p);
+      p.draft_wait_ms = bucket.draft_ms(slow_history ? 3.0 : 0.5);
+      const int32_t toks[6] = {10, 11, 12, 13, 14, 15};
+      const float probs[6] = {0.65f, 0.65f, 0.65f, 0.65f, 0.65f, 0.65f};
+      return choose_dmtp_ext_len(p, 0.9f, toks, probs, 6, 999);
+    };
+    const int unfrozen_slow = run(false, true);
+    const int unfrozen_quick = run(false, false);
+    const int frozen_slow = run(true, true);
+    const int frozen_quick = run(true, false);
+    check(unfrozen_slow != unfrozen_quick, "off: two histories of timings, two draft lengths");
+    check(frozen_slow == frozen_quick, "on: two histories of timings, one draft length");
+  }
   // Free-slot Top-2 tree branching fills unused slots in R=8 bucket without exceeding max_branches
   {
     const std::array<int32_t, 3> ext_t = {100, 101, 102};

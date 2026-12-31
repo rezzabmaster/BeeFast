@@ -1775,6 +1775,11 @@ struct DmtpBucketEwma {
   bool offload_mode = false;
   double offload_cov = 1.0;
   float alpha = 0.08f;
+  // set: measured timings, those of the checks and those of the drafter, are kept out
+  // of the draft length; switched on through VX_STEADY_DRAFT
+  bool frozen = false;
+  // measured drafter time to use: 1.0 ms when frozen, else as measured
+  double draft_ms(double measured_ms) const { return frozen ? 1.0 : measured_ms; }
 
   static int bucket_index(int r_rows) {
     if (r_rows <= 2) return 0;

@@ -279,6 +279,7 @@ Behind Docker UIs (e.g., Open WebUI) or reverse proxies, pass `--api-key <secret
 | **`VX_ADAPTIVE_DRAFT_K`** | `1` | Adaptive per-slot DFlash2 draft window `K` in `{3/(4), 7, 15}` (`0`=fixed; OFF when `--draft` pinned or strict modes). |
 | **`VX_BATCH_COHORT_K`** | `1` | Heterogeneous per-slot adaptive-`K` micro-cohort partitioning for batched spec decode (`0`=uniform `B`). |
 | **`VX_DMTP_TREE`** / **`VX_DMTP_EWMA`** / **`VX_DMTP_D2D`** | `1` / `1` / `1` | Sibling branching (`0/1/2`), verify-bucket EWMA tracker, and direct VRAM D2D tap staging. |
+| **`VX_STEADY_DRAFT`** | `0` | Sets DFlash2 draft length from the fixed cost table, not from times measured while serving (`0`=off, `1`=on). The six variables `VX_DMTP_R2_MS` to `VX_DMTP_R16_MS` fill the fixed table with the times of your cards. At temperature 0 the same prompt yields the same answer only with one request at a time, `--no-reuse`, and the same build, cards and settings. |
 
 - **Grammar Jump & Suffix 2.0**:
   - Active across DFlash2, DMTP, Mistral 5 MTP (per-slot history takeover + grammar-validated tail extension), and `--no-drafter`.

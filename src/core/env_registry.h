@@ -104,6 +104,7 @@ inline constexpr auto kPublicEnvVars = std::to_array<PublicEnvVar>({
     {"VX_DMTP_MIN_T1_P_RELAX", "0.40", "dmtp", "Relaxed-mode Native MTP T1 confidence gate for DMTP."},
     {"VX_DMTP_TREE", "1", "dmtp", "Free-Slot Top-2 sibling branching inside unused verify-bucket slots (0=off, 1=all, 2=strict)."},
     {"VX_DMTP_EWMA", "1", "dmtp", "Online spike-winsorized verify-bucket latency EWMA tracker."},
+    {"VX_STEADY_DRAFT", "0", "dmtp", "Sets DFlash2 draft length from the fixed cost table, not from times measured while serving. 0 is off, 1 is on. At temperature 0 the same prompt yields the same answer only with one request at a time, --no-reuse, and the same build, cards and settings."},
     {"VX_DMTP_D2D", "1", "dmtp", "Direct VRAM D2D tap staging for co-resident DMTP (0 forces pinned host staging)."},
     {"VX_PLE_VRAM", "auto", "memory", "Place per-layer token embedding (PLE) table in VRAM when headroom permits (0|1|auto)."},
     {"VX_ALLOW_CROSS_ARCH_EXACT", "0", "precision", "Unverified: allow --mode exact on architectures without dedicated KL certification."},

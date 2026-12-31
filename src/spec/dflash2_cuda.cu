@@ -2984,6 +2984,11 @@ Session* create_session(const gguf::ModelFiles& mf, int target_device, int hidde
         s->engine->precapture_draft_graphs(s->block_size, s->b5_on, /*include_b2=*/false);
       }
     }
+    if (const char* steady = std::getenv("VX_STEADY_DRAFT"); !s->is_dmtp && steady && std::atoi(steady) == 1) {
+      s->dmtp_ewma.frozen = true;
+      std::fprintf(stderr,
+                   "dflash2: VX_STEADY_DRAFT=1, draft length from fixed cost table, not measured times\n");
+    }
     double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     const auto& tl = s->tap_cfg.layers;
     std::fprintf(stderr,
@@ -5035,9 +5040,9 @@ int select_grammar_cutoff(const Session* s, const std::vector<float>& probs,
   }
   auto bkt_ms = [&](int rows) -> double { return eval_bucket_cost_ms(cp, rows); };
   const int base_rows = is_dmtp_mode ? 2 : 1;
-  const double dms_est = is_dmtp_mode
+  const double dms_est = s->dmtp_ewma.draft_ms(is_dmtp_mode
       ? ((s->total_dmtp_drafts >= 4) ? (s->total_dmtp_wait_ms / static_cast<double>(s->total_dmtp_drafts)) : 0.8)
-      : ((s->total_drafts >= 4) ? (s->total_draft_ms / static_cast<double>(s->total_drafts)) : 0.8);
+      : ((s->total_drafts >= 4) ? (s->total_draft_ms / static_cast<double>(s->total_drafts)) : 0.8));
   double pq = is_dmtp_mode ? static_cast<double>(std::clamp(t1_prob, 1e-6f, 1.0f)) : 1.0;
   double e_tau = is_dmtp_mode ? (1.0 + pq) : 1.0;
   double best_score = e_tau / (bkt_ms(base_rows) + dms_est + 0.30);
@@ -5411,7 +5416,7 @@ bool propose_standalone_batch(Session* s, const std::vector<DraftReq>& reqs,
     r2_ms = cp.r2_ms; r3_ms = cp.r3_ms; r4_ms = cp.r4_ms; r8_ms = cp.r8_ms; r12_ms = cp.r12_ms; r16_ms = cp.r16_ms;
   }
 
-  const double dms_per_req = exec_ms / static_cast<double>(n_batch);
+  const double dms_per_req = s->dmtp_ewma.draft_ms(exec_ms / static_cast<double>(n_batch));
   uint64_t batch_tok_sum = 0;
   for (int b = 0; b < n_batch; ++b) {
     const size_t idx = valid_idx[static_cast<size_t>(b)];
@@ -5948,9 +5953,9 @@ bool propose_chain(Session* s, const DraftReq& req,
       const char* e = std::getenv("VX_DFLASH2_DMS_EST");
       return (e && *e) ? std::atof(e) : -1.0;
     }();
-    const double raw_dms = (s->total_drafts >= 4)
+    const double raw_dms = s->dmtp_ewma.draft_ms((s->total_drafts >= 4)
         ? (s->total_draft_ms / static_cast<double>(s->total_drafts))
-        : ms;
+        : ms);
     const double dms_cap = offload_mode_now ? 12.0 : 1.25;
     const double dms_est = (env_dms_est >= 0.0) ? env_dms_est : std::min(dms_cap, raw_dms);
     // Lossless (!relaxed_now): preserve proven prose_now ? gamma(1.65) : gamma_relax(1.20) calibration.
