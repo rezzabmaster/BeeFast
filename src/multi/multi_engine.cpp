@@ -591,7 +591,20 @@ MultiEngine::MultiEngine(const gguf::ModelFiles& mf, const model::ModelBinding& 
           std::vector<int> grp_devs;
           grp_devs.reserve(grp.stage_end - grp.stage_begin);
           for (size_t a = grp.stage_begin; a < grp.stage_end; ++a) grp_devs.push_back(cfg_.stages[a].device);
-          tp_nvlink = probe::all_pairs_nvlink(grp_devs);
+          if (cfg_.link == "auto") {
+            // Probed before any stage exists: moving a stage to the host mailbox later costs a lot of write speed.
+            for (size_t a = 0; a < grp_devs.size(); ++a) {
+              for (size_t b = 0; b < grp_devs.size(); ++b) {
+                if (grp_devs[a] == grp_devs[b] || tp_host) continue;
+                VX_S7CK(cudaSetDevice(grp_devs[a]));
+                cudaError_t pe = cudaDeviceEnablePeerAccess(grp_devs[b], 0);
+                if (pe != cudaSuccess && pe != cudaErrorPeerAccessAlreadyEnabled) tp_host = true;
+                if (pe != cudaSuccess) (void)cudaGetLastError();
+              }
+            }
+            if (!tp_host && !probe_pcie_peer_stores(grp_devs, nullptr, nullptr)) tp_host = true;
+          }
+          if (!tp_host) tp_nvlink = probe::all_pairs_nvlink(grp_devs);
         }
         const bool pp_in = (gi > 0);
         const bool pp_out = (gi + 1 < groups_.size());
@@ -904,6 +917,7 @@ MultiEngine::MultiEngine(const gguf::ModelFiles& mf, const model::ModelBinding& 
     if (!err.empty()) fail("s7: tp_ep link check failed: {}", err);
     if (gi < group_tp_ep_host_link_.size()) group_tp_ep_host_link_[gi] = host;
     tp_ep_host_link_ = tp_ep_host_link_ || host;
+    std::fprintf(stderr, "[vx] tp_ep link: %s\n", host ? "host mailbox" : "direct (P2P)");
   };
   auto link_pp_pair_idx = [&](size_t src_idx, size_t dst_idx) {
     const int a = cfg_.stages[src_idx].device, b = cfg_.stages[dst_idx].device;

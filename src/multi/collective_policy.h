@@ -79,6 +79,12 @@ inline bool parse_tp_ll16_f16_env(const char* v) noexcept {
   return (v != nullptr && *v != '\0') ? (std::atoi(v) != 0) : true;
 }
 
+// 8-byte packets only pay off over NVLink; across plain PCIe the single bulk push is the
+// faster way, so an unset choice follows whether the pair talks with native peer atomics.
+inline bool use_tp_ll8(int setting, bool native_p2p) noexcept {
+  return (setting < 0) ? native_p2p : (setting != 0);
+}
+
 // Canonical VX_TP_DIRECT_PUSH parser (default 0 on Volta sm_70: live 4x V100 profiling proved
 // EpDirectPushLL16 regresses R=1 decode latency vs standard LL16).
 inline bool parse_tp_direct_push_env(const char* v) noexcept {

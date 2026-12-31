@@ -1035,7 +1035,7 @@ def env_for_serve(cfg, drafter, vocab, use_drafter):
         "VX_DECODE_PHASES": "1",
     })
     for key in ("VX_PF_MOE_ZEROSYNC", "VX_PF_FA2_DENSE", "VX_PF_FA2_SPARSE",
-                "VX_TP_P2P_SKIP_PRECHECK", "VX_PF_TIMES", "VX_TP_HOST_CPU_REDUCE",
+                "VX_PF_TIMES", "VX_TP_HOST_CPU_REDUCE",
                 "VX_PF_DENSE_ALL", "VX_PF_HI", "VX_PF_HILO"):
         env.pop(key, None)
     env["VX_PF_DENSE_ALL"] = "1"
@@ -1678,7 +1678,7 @@ def cmd_serve(args, g):
     cmd = [str(bin_path), "serve", str(model),
            "--stages", "0,1", "--parallel", "tp_ep", "--slots", "1",
            "--ctx", str(ctx), "--kv", "f16", "--ple-map", "--no-relax",
-           "--stage-link", "host", "--host", host, "--port", str(port)] + extra
+           "--stage-link", "auto", "--host", host, "--port", str(port)] + extra
     env = env_for_serve(cfg, drafter, vocab, use_drafter)
     if not dry and port_in_use(host, port):
         raise CliError("port %d on %s is already in use. Stop the other process or use 'beefast serve --port <other>'." % (port, host))

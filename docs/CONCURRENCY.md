@@ -25,8 +25,11 @@ export VX_PF_DENSE_ALL=1 VX_PF_MOE_ZEROSYNC=0 VX_PF_FA2_DENSE=1 VX_PF_FA2_SPARSE
 ```
 
 Notes:
-- Always pass `--stage-link host` with TP-EP on this PCIe rig (PR #1 also makes
-  `beefast serve` do this and fixes pre-stage P2P/host fallback).
+- `beefast serve` passes `--stage-link auto`: the direct link when
+  the IOMMU, BAR1 and store checks pass, else the host link;
+  `[vx] tp_ep link:` in the log names it. `--stage-link host` forces
+  the host. `VX_TP_P2P_SKIP_PRECHECK=1` skips only the IOMMU and BAR1
+  check; the tables below were measured with host.
 - `--slots N` sizes per-slot KV/state; `--max-active N` caps active requests;
   `--rows 64` gives each of 4 DFlash2 requests the full 16-row draft budget
   (auto rows for slots>=3 is 32).
@@ -88,11 +91,14 @@ max TTFT (serialized chunked prefills).
 
 Caveats: This sweep was interrupted before the 64K context points and the i8
 (4x128K) mode finished; the 64K prompt point also hit a prompt-length error in
-the test generator. Measured HTTP-serve prefill is only ~0.7-1.1k tok/s;
-BeeFast's 6,055 tok/s headline comes from the dedicated `vx-prefill` benchmark
-(`beefast bench prefill`, `--opt-in pf_hi --stage-link p2p`), not normal
-`vx serve` prefilling. Long prefills therefore dominate TTFT here, and more
-prefill-lane/scheduling work is needed. Full raw JSON: `conc_matrix_f16.json`
+the test generator. Over the host link the server prefill is about 0.7-1.1k
+tok/s, so long prefills dominate TTFT in this table. Over the direct link with
+pf_hi one agent reads 16,000 tokens at 4,405 tok/s and writes code at 328
+tok/s, with the first token of a short prompt after 116 ms; those figures come
+from another PC, two Tesla V100-PCIE-16GB at 250 W, not the reference rig.
+`VX_TP_LL8=1` brings the small packets back, which wrote 162 tok/s there. The
+6,055 tok/s headline stays the dedicated `vx-prefill` number. A long prefill
+still pauses the writers. Full raw JSON: `conc_matrix_f16.json`
 (when complete) / `conc_matrix_f16.out`; earlier 256-token fixed 4-slot f16 run:
 `conc_http_fixed.json` (N=1..4 combined decode 122.9/164.7/189.1/250.5 tok/s on
 the agent prompt).

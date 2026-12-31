@@ -680,6 +680,11 @@ void test_ss4_bounds_and_ll16_default_parity() {
   CHECK(parse_tp_ll16_f16_env(""));
   CHECK(parse_tp_ll16_f16_env("1"));
   CHECK(!parse_tp_ll16_f16_env("0"));
+  // The choice is free only when unset; a value from the user wins in both directions.
+  CHECK(!use_tp_ll8(-1, false));
+  CHECK(use_tp_ll8(-1, true));
+  CHECK(use_tp_ll8(1, false));
+  CHECK(!use_tp_ll8(0, true));
 
   // Exact regression check: 2x NVLink, H=2560, HC=4, R=1 in Default and Lossless presets.
   const auto t2nv = make_topo(2, CommLinkKind::NvLinkMesh, 80);

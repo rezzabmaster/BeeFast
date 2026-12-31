@@ -4684,6 +4684,7 @@ struct Stage {
   uint32_t* out_hflag = nullptr;
   bool host_link = false;              // this stage's incoming link is the host mailbox
   bool nvlink_clique = false;          // verified all-pairs direct NVLink + native atomic P2P across TP+EP group
+  bool native_p2p = false;             // every pair holds native peer atomics (NVLink); filled in at linking time
   multi::ExecTopologyDesc exec_topo{}; // runtime topology descriptor driving all collective/fusion dispatch
   Link* link = nullptr;                // device (stage K < N-1)
   Link h_link{};                       // host mirror of link
@@ -4784,9 +4785,8 @@ inline bool tp_ll8_enabled(const Stage* s, int R) {
     return (!v || !*v) ? -1 : (std::atoi(v) != 0 ? 1 : 0);
   }();
   if (!s || !s->tp_ll8 || R <= 0 || R > s->ll8_rows_cap) return false;
-  if (env >= 0) return env != 0;
-  // Auto: zero-fence LL8 on direct P2P/NVLink; 1-write shared-host Push+SS4 on PCIe host_mailbox
-  return s->h_tpep.host == 0u;
+  // NVLink: LL8; direct PCIe: bulk push; host mailbox: bulk push
+  return multi::use_tp_ll8(env, s->native_p2p);
 }
 
 inline bool tp_ll8_hcnorm_on() {
@@ -6501,6 +6501,7 @@ void link_tp_ep_stages(const std::vector<gpu::Engine*>& stages, bool host_mailbo
     s->h_tpep.terminal_topk_lse = term_topk_ptr;
     s->host_link = host_mailbox;
     if (host_mailbox || !full_p2p_mesh) s->nvlink_clique = false;
+    s->native_p2p = full_p2p_mesh;
     s->exec_topo.rank = k;
     s->exec_topo.world = world;
     s->exec_topo.link_kind = host_mailbox

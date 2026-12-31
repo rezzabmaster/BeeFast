@@ -282,6 +282,12 @@ check_contains "serve dry-run uses config BEEFAST_CTX 8192 (not bench ctx 4096)"
 check_contains "serve dry-run uses port 8097" "$OUT" "--port 8097"
 check_contains "serve dry-run uses host 127.0.0.1" "$OUT" "--host 127.0.0.1"
 check_contains "serve dry-run uses no-relax" "$OUT" "--no-relax"
+check_contains "serve dry-run picks auto link" "$OUT" "--stage-link auto"
+check_not_contains "serve dry-run drops skip flag" "$OUT" "VX_TP_P2P_SKIP_PRECHECK"
+set +e
+VX_TP_P2P_SKIP_PRECHECK=1 cli_fake serve --dry-run > "$OUT" 2>&1
+set -e
+check_not_contains "serve dry-run keeps a value the user set" "$OUT" "unset VX_TP_P2P_SKIP_PRECHECK"
 
 set +e
 cli_fake serve --dry-run --no-drafter --ctx 8192 --port 9001 --host 0.0.0.0 --extra-args "--no-think --api-key dummy" >"$OUT" 2>&1
