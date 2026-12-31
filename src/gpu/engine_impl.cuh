@@ -5309,10 +5309,7 @@ struct Engine::Impl {
         if (std::string_view(s) == "auto" || std::string_view(s) == "AUTO") return -1;
         return std::atoi(s) != 0 ? 1 : 0;
       }();
-      static const bool env_splitk_fused = [] {
-        const char* s = std::getenv("VX_PAGED_SPLITK_FUSED");
-        return !s || !*s || std::atoi(s) != 0;
-      }();
+      const bool env_splitk_fused = vx::spec::paged_splitk_fused_on();
       const bool has_q4_qjl = (P.kv_mode == KvMode::Q4 && P.k_qjl != nullptr);
       const auto dcp_plan = multi::plan_decode_dcp(
           topo, cfg.max_context, D.kv_heads,

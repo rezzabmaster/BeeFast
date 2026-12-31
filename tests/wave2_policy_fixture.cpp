@@ -184,6 +184,11 @@ void test_pillar5b_paged_attn_splitk() {
   check(!p_verify.use_inplace_reduce, "5B.1: Verify mode disables atomic in-place combine");
   const auto p_envoff = plan_paged_attn_splitk(t80, 4, 2, 2048, 32, true, false, false, false, false);
   check(!p_envoff.use_inplace_reduce, "5B.1: VX_PAGED_SPLITK_FUSED=0 disables atomic in-place combine");
+  check(!parse_paged_splitk_fused_env(nullptr), "5B.1: a missing VX_PAGED_SPLITK_FUSED stays off");
+  check(!parse_paged_splitk_fused_env(""), "5B.1: an empty VX_PAGED_SPLITK_FUSED stays off");
+  check(!parse_paged_splitk_fused_env("0"), "5B.1: VX_PAGED_SPLITK_FUSED=0 stays off");
+  check(parse_paged_splitk_fused_env("1"), "5B.1: VX_PAGED_SPLITK_FUSED=1 turns the fused job on");
+  check(parse_paged_splitk_fused_env("2"), "5B.1: any nonzero VX_PAGED_SPLITK_FUSED turns the fused job on");
 }
 
 // =================================================================================================
@@ -708,6 +713,11 @@ int main() {
         ev.name == "VX_PF_GDN_WY2_CH64" || ev.name == "VX_VTQ_FUSED_GU_SWIGLU" ||
         ev.name == "VX_PAGED_SPLITK_FUSED" || ev.name == "VX_FUSED_HEAD_ARGMAX") {
       check(ev.default_val == "0", "Wave 2 sm_70 opt-in env var default must be '0' in kPublicEnvVars");
+      if (ev.name == "VX_PAGED_SPLITK_FUSED") {
+        const bool listed_on = !(ev.default_val.empty() || ev.default_val == "0");
+        check(vx::spec::parse_paged_splitk_fused_env(nullptr) == listed_on,
+              "VX_PAGED_SPLITK_FUSED null must agree with the listed default");
+      }
       ++checked_opt_in;
     }
   }

@@ -1449,6 +1449,14 @@
     gemv({{&dn, ds, D.H, EPI_NONE}}, hs, fs, R, d_sub);
   }
 
+  // The attention path and the startup log share this plan.
+  vx::spec::PagedAttnSplitKPlan tree_splitk_plan(int rows, int heads) const {
+    return vx::spec::plan_paged_attn_splitk(
+        gpu::s7track::tp_stage_topology(*E), rows, heads, E->sel_stride, a2_chunks,
+        E->cfg.sel.mode == Mode::Default, E->cfg.sel.lossless_preset,
+        E->cfg.sel.require_batch_invariance, E->cfg.sel.verify, vx::spec::paged_splitk_fused_on());
+  }
+
   // returns true when the output projection fused the inject (main windows, fuse = true, the registry grades it)
   bool attention(const gpu::W& q, const gpu::W& k, const gpu::W& v, const gpu::W& o, const gpu::W& iq, const gpu::W& ik,
                  const float* q_norm, const float* k_norm, const float* iq_norm, const float* ik_norm, int ql, const Pools& pools,
@@ -1554,15 +1562,8 @@
       ck();
     }
     const int c16 = (E->sel_stride + 15) / 16;
-    static const bool env_tree_splitk_fused = [] {
-      const char* s_ev = std::getenv("VX_PAGED_SPLITK_FUSED");
-      return !s_ev || !*s_ev || std::atoi(s_ev) != 0;
-    }();
     const bool tree_q4_qjl = (pools.kv_mode == KvMode::Q4 && (pools.k_qjl != nullptr || s.k_qjl != nullptr));
-    const auto tree_sp_plan = vx::spec::plan_paged_attn_splitk(
-        gpu::s7track::tp_stage_topology(*E), R, ad.kv_heads, E->sel_stride, a2_chunks,
-        E->cfg.sel.mode == Mode::Default, E->cfg.sel.lossless_preset,
-        E->cfg.sel.require_batch_invariance, E->cfg.sel.verify, env_tree_splitk_fused);
+    const auto tree_sp_plan = tree_splitk_plan(R, ad.kv_heads);
     if (attn2 && attn_mtp && sc.mtp_attn_c16 && R * c16 <= max_rows_all * a2_chunks) {
       sd::launch_tree_qsa_attn2_part<16>(dim3(c16, ad.kv_heads, R), st, d_hdr, d_rows, slots, d_trow, d_anc, pools, ql, q_out, sel,
                                          n_sel, E->sel_stride, ad, c16, a2_o, a2_ml, s);
@@ -2032,6 +2033,18 @@
     if (E && E->cfg.sel.mode == kern::Mode::Default && !E->cfg.sel.require_batch_invariance) {
       if (dense::tc2x::tx_on() || dense::tc2x::l2_txq_on()) dense::tc2x::tx_init_device();
       dense::p15::init_device();
+    }
+    if (E != nullptr && attn2 && n_qsa > 0) {
+      const auto sp = tree_splitk_plan(4, D.kv_heads);
+      // Guards kept broader than the plan text: they mirror the same test the attention branch runs.
+      const bool fused = sp.use_inplace_reduce && a2_split_done != nullptr &&
+                         !(E->P.kv_mode == KvMode::Q4 &&
+                           (E->P.k_qjl != nullptr || scr.k_qjl != nullptr));
+      if (fused) {
+        std::fprintf(stderr, "qsa attention at 4 rows: fused, %d parts\n", sp.n_splits);
+      } else {
+        std::fprintf(stderr, "qsa attention at 4 rows: two jobs\n");
+      }
     }
     short_graphs = sc.qsa_short && sc.diag_s1 == 0;
     long_from.clear();

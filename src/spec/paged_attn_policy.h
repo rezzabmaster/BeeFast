@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 
 #include "multi/exec_topology.h"
 
@@ -34,6 +35,15 @@ inline int compute_paged_attn_splits(int sm_count, int R, int kv_heads, int n_to
 inline int compute_paged_attn_row_group(int R) noexcept {
   if (R <= 1) return 1;
   return std::min(R, 4);
+}
+
+// VX_PAGED_SPLITK_FUSED follows the listed default 0; every reader goes through here.
+inline bool parse_paged_splitk_fused_env(const char* v) noexcept {
+  return (v != nullptr && *v != '\0') ? (std::atoi(v) != 0) : false;
+}
+inline bool paged_splitk_fused_on() noexcept {
+  static const bool on = parse_paged_splitk_fused_env(std::getenv("VX_PAGED_SPLITK_FUSED"));
+  return on;
 }
 
 // Full runtime dispatch plan for SM-adaptive Split-K PagedAttn with optional last-CTA atomic

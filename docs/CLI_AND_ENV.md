@@ -297,6 +297,7 @@ Behind Docker UIs (e.g., Open WebUI) or reverse proxies, pass `--api-key <secret
 | **`VX_KV_QJL`** | `1` | TurboQuant 1-bit QJL K-cache residual sidecar (`36 B/head` on `q4`; `0`=off). |
 | **`VX_KV_RAM`** / **`VX_KV_RAM_PAGES`** | `1` / `0` | Lossless active `KvTier::Ram` overflow (`0`=disable) and explicit pinned page count (`0`=auto). |
 | **`VX_PAGED_KV`** / **`VX_RADIX_CACHE`** | `1` / `1` | 64-token physical KV paging and Copy-on-Write radix prefix caching (`0`=disable). |
+| **`VX_PAGED_SPLITK_FUSED`** | `0` | Sparse attention over picked tokens: `1` fuses into one job, `0` splits into two (better on V100); strict modes force off. |
 | **`VX_PREFIX_CACHE_DIR`** | *(unset)* | Radix `HiCache` L3 NVMe persistent prefix directory. |
 | **`VX_PREFIX_CACHE_RAM_MB`** / **`VX_HICACHE_RAM_MB`** | *(auto)* | L2 Host RAM demotion budget (`0`=off; `VX_HICACHE_RAM_MB` alias). |
 | **`VX_PREFIX_CACHE_MAX_GB`** | `16` | L3 NVMe persistent prefix LRU cap (GB). |
