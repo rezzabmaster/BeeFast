@@ -906,6 +906,47 @@ __global__ void __launch_bounds__(256) tp_pcie_ar_1cta_kernel(
   }
 }
 
+// Split exchange on a direct link: one block moves the rows,
+// adding into the lanes follows in jobs of their own.
+__global__ void __launch_bounds__(256) tp_push_ar_1cta_kernel(
+    const exec::WindowHeader* hdr, const TpEpView* tv, int sync_id,
+    const float* ybuf_in, float* ybuf_out,
+    uint32_t* ctr, uint64_t* seen, unsigned long long* st) {
+  const int n = hdr->n_rows;
+  const int tid = static_cast<int>(threadIdx.x);
+  const int rank = tv->rank, world = tv->world;
+  const int slot = sync_id & (kTpPushSlots - 1);
+  const size_t h4 = static_cast<size_t>(tv->H) >> 2;
+  const size_t stride4 = static_cast<size_t>(tv->rows_cap) * h4;
+  const size_t n4 = static_cast<size_t>(n) * h4;
+
+  const float4* y4 = reinterpret_cast<const float4*>(ybuf_in);
+  for (int p = 0; p < world; ++p) {
+    if (p == rank) continue;
+    float4* dst = reinterpret_cast<float4*>(tv->peer_push_data[p]) +
+                  (static_cast<size_t>(slot) * world + rank) * stride4;
+    for (size_t i = static_cast<size_t>(tid); i < n4; i += 256) {
+      s7_st4(dst + i, y4[i]);
+    }
+  }
+
+  const uint64_t seq = tp_push_seq(hdr->epoch, sync_id);
+  if (tp_push_signal_and_wait(tv, slot, seq, ctr, seen, st)) return;
+
+  float4* out4 = reinterpret_cast<float4*>(ybuf_out);
+  const float4* my_base = reinterpret_cast<const float4*>(tv->peer_push_data[rank]) +
+                          static_cast<size_t>(slot) * world * stride4;
+  for (size_t i = static_cast<size_t>(tid); i < n4; i += 256) {
+    const float4 self_v = y4[i];
+    float4 acc = make_float4(0.f, 0.f, 0.f, 0.f);
+    for (int p = 0; p < world; ++p) {
+      const float4 v = (p == rank) ? self_v : s7_ld_cv4(my_base + static_cast<size_t>(p) * stride4 + i);
+      acc.x += v.x; acc.y += v.y; acc.z += v.z; acc.w += v.w;
+    }
+    out4[i] = acc;
+  }
+}
+
 __global__ void __launch_bounds__(64) tp_local_moe_combine_kernel(
     const exec::WindowHeader* hdr, const uint64_t* __restrict__ cell_ptr, const float* __restrict__ dbuf,
     const float* __restrict__ wts, const float* __restrict__ sg, const float* __restrict__ shared,
@@ -4919,6 +4960,13 @@ inline int tp_push_grid(int R, int elems_per_row, bool host = false) {
   return static_cast<int>(std::clamp<size_t>((n4 + 1023) / 1024, 2, 8));
 }
 
+// Off by default; the split only fits two cards joined by a direct link.
+inline bool tp_push_split_ready(const Stage* s, int R) {
+  static const bool on = multi::parse_tp_push_split_env(std::getenv("VX_TP_PUSH_SPLIT"));
+  return on && s->h_tpep.host == 0u && s->h_tpep.world == 2 && s->tp_ar_vram != nullptr &&
+         R >= 1 && R <= s->rows_cap && (s->h_tpep.H % 4) == 0;
+}
+
 void tp_push_allreduce_hc_down(Engine::Impl& e, const exec::WindowHeader* hdr, int sync_id, int R,
                                float* t320, int hc_rank, float* inj, int has_inject, cudaStream_t st) {
   Stage* s = stage_of(e);
@@ -5080,6 +5128,15 @@ void tp_push_allreduce_inject(Engine::Impl& e, const exec::WindowHeader* hdr, in
     e.ck();
     return;
   }
+  if (tp_push_split_ready(s, R)) {
+    const unsigned bpr = static_cast<unsigned>(((e.D.H >> 2) + 63) / 64);
+    tp_push_ar_1cta_kernel<<<1, 256, 0, st>>>(
+        hdr, s->tpep_view, sync_id, ybuf, s->tp_ar_vram, s->tp_push_ctr, s->tp_push_seen, s->stamps_dev);
+    tp_local_inject_kernel<<<dim3(bpr, static_cast<unsigned>(R)), 64, 0, st>>>(
+        hdr, s->tp_ar_vram, inj, e.D, hyper);
+    e.ck();
+    return;
+  }
   const int g = tp_push_grid(R, e.D.H, s->h_tpep.host != 0u);
   tp_push_allreduce_inject_kernel<<<g, 256, 0, st>>>(
       hdr, s->tpep_view, sync_id, ybuf, inj, e.D, s->tp_push_ctr, s->tp_push_seen, s->stamps_dev, hyper);
@@ -5151,6 +5208,18 @@ void tp_push_allreduce_moe_inject(Engine::Impl& e, const exec::WindowHeader* hdr
           hdr, s->tpep_view, sync_id, s->tp_ar_vram, s->tp_ar_vram, s->tp_push_ctr, s->tp_push_seen, s->stamps_dev);
       tp_local_inject_kernel<<<dim3(bpr, static_cast<unsigned>(R)), 64, 0, st>>>(hdr, s->tp_ar_vram, inj, e.D, hyper);
     }
+    e.ck();
+    return;
+  }
+  // Without a split shared expert it joins after the reduction; folding it in earlier would round differently, so the old path stays.
+  if (tp_push_split_ready(s, R) && sh_sharded != 0) {
+    const unsigned bpr = static_cast<unsigned>(((e.D.H >> 2) + 63) / 64);
+    tp_local_moe_combine_kernel<<<dim3(bpr, static_cast<unsigned>(R)), 64, 0, st>>>(
+        hdr, cell_ptr, dbuf, wts, sg, shared, 1, e.D.n_used, e.D.H, s->tp_ar_vram);
+    tp_push_ar_1cta_kernel<<<1, 256, 0, st>>>(
+        hdr, s->tpep_view, sync_id, s->tp_ar_vram, s->tp_ar_vram, s->tp_push_ctr, s->tp_push_seen, s->stamps_dev);
+    tp_local_inject_kernel<<<dim3(bpr, static_cast<unsigned>(R)), 64, 0, st>>>(
+        hdr, s->tp_ar_vram, inj, e.D, hyper);
     e.ck();
     return;
   }
@@ -5234,6 +5303,18 @@ bool tp_push_allreduce_inject_hcnorm(Engine::Impl& e, const exec::WindowHeader* 
         else
           tp_local_inject_ss4_kernel<2560><<<10 * R, 256, 0, st>>>(hdr, s->tp_ar_vram, inj, hyper, next_nw, xn, ss_slot);
       }
+      e.ck();
+      return true;
+    }
+    if (vx::kern::dense::p15::ss4_on() && tp_push_split_ready(s, R) && next_nw && xn &&
+        (e.D.H == 2048 || e.D.H == 2560) && e.D.HC == 4 && multi::ss4_rows_in_bounds(R, s->rows_cap)) {
+      const int ss_slot = vx::kern::dense::tc2_slot(st);
+      tp_push_ar_1cta_kernel<<<1, 256, 0, st>>>(
+          hdr, s->tpep_view, sync_id, ybuf, s->tp_ar_vram, s->tp_push_ctr, s->tp_push_seen, s->stamps_dev);
+      if (e.D.H == 2048)
+        tp_local_inject_ss4_kernel<2048><<<8 * R, 256, 0, st>>>(hdr, s->tp_ar_vram, inj, hyper, next_nw, xn, ss_slot);
+      else
+        tp_local_inject_ss4_kernel<2560><<<10 * R, 256, 0, st>>>(hdr, s->tp_ar_vram, inj, hyper, next_nw, xn, ss_slot);
       e.ck();
       return true;
     }
@@ -5322,6 +5403,21 @@ bool tp_push_allreduce_moe_inject_hcnorm(Engine::Impl& e, const exec::WindowHead
         else
           tp_local_inject_ss4_kernel<2560><<<10 * R, 256, 0, st>>>(hdr, s->tp_ar_vram, inj, hyper, next_nw, xn, ss_slot);
       }
+      e.ck();
+      return true;
+    }
+    if (vx::kern::dense::p15::ss4_on() && sh_sharded != 0 && tp_push_split_ready(s, R) && next_nw && xn &&
+        (e.D.H == 2048 || e.D.H == 2560) && e.D.HC == 4 && multi::ss4_rows_in_bounds(R, s->rows_cap)) {
+      const int ss_slot = vx::kern::dense::tc2_slot(st);
+      const unsigned bpr = static_cast<unsigned>(((e.D.H >> 2) + 63) / 64);
+      tp_local_moe_combine_kernel<<<dim3(bpr, static_cast<unsigned>(R)), 64, 0, st>>>(
+          hdr, cell_ptr, dbuf, wts, sg, shared, 1, e.D.n_used, e.D.H, s->tp_ar_vram);
+      tp_push_ar_1cta_kernel<<<1, 256, 0, st>>>(
+          hdr, s->tpep_view, sync_id, s->tp_ar_vram, s->tp_ar_vram, s->tp_push_ctr, s->tp_push_seen, s->stamps_dev);
+      if (e.D.H == 2048)
+        tp_local_inject_ss4_kernel<2048><<<8 * R, 256, 0, st>>>(hdr, s->tp_ar_vram, inj, hyper, next_nw, xn, ss_slot);
+      else
+        tp_local_inject_ss4_kernel<2560><<<10 * R, 256, 0, st>>>(hdr, s->tp_ar_vram, inj, hyper, next_nw, xn, ss_slot);
       e.ck();
       return true;
     }
